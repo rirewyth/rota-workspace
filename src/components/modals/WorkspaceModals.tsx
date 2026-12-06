@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
+  Copy,
   GitPullRequest,
   Search,
   Send,
@@ -374,14 +375,33 @@ export const InviteModal: React.FC<{
     role: Role;
     projectIds: string[];
     expiresDays: number;
-  }) => void;
+  }) => Promise<{ url: string; token: string }>;
   darkMode: boolean;
 }> = ({ open, projects, activeProjectId, onClose, onSendInvite, darkMode }) => {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [role, setRole] = useState<Role>('external_partner');
-  const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([activeProjectId]);
+  const [role, setRole] = useState<Role>('developer');
+  const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>(
+    activeProjectId ? [activeProjectId] : []
+  );
   const [expiresDays, setExpiresDays] = useState(3);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [createdInvite, setCreatedInvite] = useState<{ url: string; token: string; email: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setError(null);
+      setCreatedInvite(null);
+      setCopied(false);
+      if (activeProjectId) {
+        setSelectedProjectIds([activeProjectId]);
+      } else if (projects[0]) {
+        setSelectedProjectIds([projects[0].id]);
+      }
+    }
+  }, [open, activeProjectId, projects]);
 
   if (!open) return null;
 
@@ -391,25 +411,47 @@ export const InviteModal: React.FC<{
     );
   };
 
-  const submit = (e: React.FormEvent) => {
+  const handleCopy = (text: string) => {
+    navigator.clipboard?.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim() || selectedProjectIds.length === 0) return;
-    onSendInvite({
-      name: name.trim() || email.split('@')[0],
-      email: email.trim(),
-      role,
-      projectIds: selectedProjectIds,
-      expiresDays,
-    });
-    setName('');
-    setEmail('');
-    onClose();
+    setError(null);
+    if (!email.trim()) {
+      setError('Lütfen bir e-posta adresi girin.');
+      return;
+    }
+    if (selectedProjectIds.length === 0) {
+      setError('En az 1 çalışma alanı seçmelisiniz.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const res = await onSendInvite({
+        name: name.trim() || email.split('@')[0],
+        email: email.trim(),
+        role,
+        projectIds: selectedProjectIds,
+        expiresDays,
+      });
+      setCreatedInvite({ ...res, email: email.trim() });
+      navigator.clipboard?.writeText(res.url).catch(() => {});
+      setName('');
+      setEmail('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Davet oluşturulamadı.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px]">
-      <form
-        onSubmit={submit}
+      <div
         className={`w-full max-w-md rounded-[22px] p-6 shadow-2xl ${
           darkMode ? 'bg-[#10161F] text-white' : 'bg-white text-[#17181E]'
         }`}
@@ -424,106 +466,177 @@ export const InviteModal: React.FC<{
           </button>
         </div>
 
-        <p className="mb-4 text-[12px] opacity-70">
-          En az yetki ilkesi: Dış iş ortakları yalnızca aşağıda işaretlenen çalışma alanlarına
-          süreli ve tek kullanımlık token ile erişebilir.
-        </p>
-
-        <div className="space-y-3">
-          <input
-            required
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Ad Soyad (ör. Burak Şahin)"
-            className={`w-full rounded-xl border px-3.5 py-2 text-[13px] outline-none ${
-              darkMode ? 'border-white/10 bg-white/5 text-white' : 'border-[#E6E7EE] bg-[#FAFAFC]'
-            }`}
-          />
-          <input
-            required
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="E-posta adresi..."
-            className={`w-full rounded-xl border px-3.5 py-2 text-[13px] outline-none ${
-              darkMode ? 'border-white/10 bg-white/5 text-white' : 'border-[#E6E7EE] bg-[#FAFAFC]'
-            }`}
-          />
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1 block text-[11px] font-bold opacity-65">Rol</label>
-              <select
-                value={role}
-                onChange={(e) => setRole(e.target.value as Role)}
-                className={`w-full rounded-xl border px-3 py-2 text-[12.5px] outline-none ${
-                  darkMode ? 'border-white/10 bg-[#141A22] text-white' : 'border-[#E6E7EE] bg-[#FAFAFC]'
-                }`}
-              >
-                {(Object.keys(ROLE_META) as Role[]).map((r) => (
-                  <option key={r} value={r}>
-                    {ROLE_META[r].label}
-                  </option>
-                ))}
-              </select>
+        {createdInvite ? (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-[13px] text-emerald-900">
+              <div className="mb-1 flex items-center gap-1.5 font-bold">
+                <Check className="h-4 w-4 text-emerald-600" />
+                Davet Linki Hazır!
+              </div>
+              <p className="text-[12px] leading-relaxed">
+                <strong>{createdInvite.email}</strong> için tek kullanımlık davet oluşturuldu.
+                Aşağıdaki linki arkadaşına gönder:
+              </p>
             </div>
+
             <div>
-              <label className="mb-1 block text-[11px] font-bold opacity-65">Link geçerliliği</label>
-              <select
-                value={expiresDays}
-                onChange={(e) => setExpiresDays(Number(e.target.value))}
-                className={`w-full rounded-xl border px-3 py-2 text-[12.5px] outline-none ${
-                  darkMode ? 'border-white/10 bg-[#141A22] text-white' : 'border-[#E6E7EE] bg-[#FAFAFC]'
-                }`}
+              <label className="mb-1 block text-[11px] font-bold opacity-65">Davet Linki</label>
+              <div className="flex gap-2">
+                <input
+                  readOnly
+                  value={createdInvite.url}
+                  onFocus={(e) => e.target.select()}
+                  className={`flex-1 rounded-xl border px-3 py-2 text-[12px] font-medium outline-none ${
+                    darkMode ? 'border-white/10 bg-white/5 text-white' : 'border-[#E6E7EE] bg-[#FAFAFC]'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => handleCopy(createdInvite.url)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#6E56CF] px-3.5 py-2 text-[12px] font-bold text-white hover:bg-[#5E47BF]"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  {copied ? 'Kopyalandı!' : 'Kopyala'}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl border border-black/8 px-3 py-2 text-[12px] dark:border-white/10">
+              <span className="opacity-70">Davet Kodu:</span>
+              <code className="font-bold text-[#6E56CF]">{createdInvite.token}</code>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(
+                  `ROTA+ Workspace davet linkin:\n${createdInvite.url}`
+                )}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#25D366] px-4 py-2 text-[12.5px] font-bold text-white hover:opacity-90"
               >
-                <option value={1}>24 saat (Tek kullanım)</option>
-                <option value={3}>3 gün (Tek kullanım)</option>
-                <option value={7}>7 gün</option>
-              </select>
+                WhatsApp&apos;tan Gönder
+              </a>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-full bg-[#17181E] px-5 py-2 text-[12.5px] font-bold text-white dark:bg-[#FF5500]"
+              >
+                Tamam
+              </button>
             </div>
           </div>
+        ) : (
+          <form onSubmit={submit}>
+            <p className="mb-4 text-[12px] opacity-70">
+              En az yetki ilkesi: Davet edilen kullanıcı yalnızca aşağıda işaretlenen çalışma
+              alanlarına süreli ve tek kullanımlık link ile erişebilir.
+            </p>
 
-          <div>
-            <label className="mb-1.5 block text-[11px] font-bold opacity-65">
-              İzin Verilen Çalışma Alanları
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              {projects.map((p) => {
-                const checked = selectedProjectIds.includes(p.id);
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => toggleProject(p.id)}
-                    className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-[12px] font-semibold transition ${
-                      checked
-                        ? 'border-[#6E56CF] bg-[#EFE9FF] text-[#5B3FD9] dark:bg-[#6E56CF]/20 dark:text-violet-200'
-                        : darkMode
-                          ? 'border-white/10 bg-white/4'
-                          : 'border-[#E6E7EE] bg-[#FAFAFC]'
+            {error && (
+              <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] font-semibold text-rose-700">
+                {error}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <input
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Ad Soyad (ör. Bora Keser)"
+                className={`w-full rounded-xl border px-3.5 py-2 text-[13px] outline-none ${
+                  darkMode ? 'border-white/10 bg-white/5 text-white' : 'border-[#E6E7EE] bg-[#FAFAFC]'
+                }`}
+              />
+              <input
+                required
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="Arkadaşının Google e-posta adresi..."
+                className={`w-full rounded-xl border px-3.5 py-2 text-[13px] outline-none ${
+                  darkMode ? 'border-white/10 bg-white/5 text-white' : 'border-[#E6E7EE] bg-[#FAFAFC]'
+                }`}
+              />
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold opacity-65">Rol</label>
+                  <select
+                    value={role}
+                    onChange={(e) => setRole(e.target.value as Role)}
+                    className={`w-full rounded-xl border px-3 py-2 text-[12.5px] outline-none ${
+                      darkMode ? 'border-white/10 bg-[#141A22] text-white' : 'border-[#E6E7EE] bg-[#FAFAFC]'
                     }`}
                   >
-                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: p.color }} />
-                    <span className="truncate">{p.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
+                    {(Object.keys(ROLE_META) as Role[]).map((r) => (
+                      <option key={r} value={r}>
+                        {ROLE_META[r].label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold opacity-65">Link geçerliliği</label>
+                  <select
+                    value={expiresDays}
+                    onChange={(e) => setExpiresDays(Number(e.target.value))}
+                    className={`w-full rounded-xl border px-3 py-2 text-[12.5px] outline-none ${
+                      darkMode ? 'border-white/10 bg-[#141A22] text-white' : 'border-[#E6E7EE] bg-[#FAFAFC]'
+                    }`}
+                  >
+                    <option value={1}>24 saat (Tek kullanım)</option>
+                    <option value={3}>3 gün (Tek kullanım)</option>
+                    <option value={7}>7 gün</option>
+                  </select>
+                </div>
+              </div>
 
-        <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="rounded-full px-4 py-2 text-[12.5px] font-semibold opacity-70">
-            İptal
-          </button>
-          <button
-            type="submit"
-            className="rounded-full bg-[#17181E] px-5 py-2 text-[12.5px] font-bold text-white hover:bg-[#6E56CF] dark:bg-[#FF5500]"
-          >
-            Davet linki oluştur
-          </button>
-        </div>
-      </form>
+              <div>
+                <label className="mb-1.5 block text-[11px] font-bold opacity-65">
+                  İzin Verilen Çalışma Alanları
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {projects.map((p) => {
+                    const checked = selectedProjectIds.includes(p.id);
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => toggleProject(p.id)}
+                        className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-[12px] font-semibold transition ${
+                          checked
+                            ? 'border-[#6E56CF] bg-[#EFE9FF] text-[#5B3FD9] dark:bg-[#6E56CF]/20 dark:text-violet-200'
+                            : darkMode
+                              ? 'border-white/10 bg-white/4'
+                              : 'border-[#E6E7EE] bg-[#FAFAFC]'
+                        }`}
+                      >
+                        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: p.color }} />
+                        <span className="truncate">{p.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={onClose} className="rounded-full px-4 py-2 text-[12.5px] font-semibold opacity-70">
+                İptal
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-full bg-[#17181E] px-5 py-2 text-[12.5px] font-bold text-white hover:bg-[#6E56CF] disabled:opacity-50 dark:bg-[#FF5500]"
+              >
+                {saving ? 'Oluşturuluyor...' : 'Davet linki oluştur'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
     </div>
   );
 };

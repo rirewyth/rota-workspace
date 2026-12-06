@@ -673,7 +673,7 @@ export function App() {
     role: Role;
     projectIds: string[];
     expiresDays: number;
-  }) => {
+  }): Promise<{ url: string; token: string }> => {
     const token = `rt_inv_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
     const expiresAtMs = Date.now() + data.expiresDays * 86400_000;
     const expiresAt = new Date(expiresAtMs).toLocaleDateString('tr-TR', {
@@ -700,7 +700,9 @@ export function App() {
       `${data.role} rolüyle ${data.projectIds.length} proje erişimi oluşturuldu.`,
       'Yetki Motoru'
     );
-    notify(`${data.email} için tek kullanımlık davet oluşturuldu!`);
+    const url = `${window.location.origin}${window.location.pathname}?invite=${token}`;
+    notify(`${data.email} için davet linki oluşturuldu ve panoya kopyalandı!`);
+    return { url, token };
   };
 
   const handleRevokeInvite = async (inviteId: string) => {
